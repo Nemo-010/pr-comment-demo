@@ -1,0 +1,33 @@
+name: Validate app
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate
+        run: |
+          mkdir -p out
+          status=pass
+          ./validate.sh > out/result.txt 2>&1 || status=fail
+          {
+            echo "## App validation: $status"
+            echo
+            echo '```'
+            cat out/result.txt
+            echo '```'
+          } > out/comment.md
+          echo "${{ github.event.pull_request.number }}" > out/pr-number
+          echo "$status" > out/status
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr-comment
+          path: out/
+          retention-days: 3
+      - name: Fail the check if validation failed
+        run: test "$(cat out/status)" = pass

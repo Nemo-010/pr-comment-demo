@@ -1,0 +1,44 @@
+name: Comment on PR
+on:
+  workflow_run:
+    workflows: ["Validate app"]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.event == 'pull_request'
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pr-comment
+          path: out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Post or update comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # PR number comes from the artifact (untrusted): validate it, then
+          # confirm the PR really has this head commit.
+          pr=$(head -n1 out/pr-number)
+          case "$pr" in ''|*[!0-9]*) echo "bad PR number"; exit 1;; esac
+          sha=$(gh api "repos/$GH_REPO/pulls/$pr" --jq .head.sha)
+          [ "$sha" = "$HEAD_SHA" ] || { echo "PR $pr head $sha != run head $HEAD_SHA"; exit 1; }
+          marker='<!-- app-validation-comment -->'
+          { echo "$marker"; cat out/comment.md; } > body.md
+          id=$(gh api "repos/$GH_REPO/issues/$pr/comments" --paginate \
+                 --jq "[.[] | select(.user.login==\"github-actions[bot]\" and (.body|startswith(\"$marker\")))][0].id // empty")
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F body=@body.md >/dev/null
+            echo "updated comment $id"
+          else
+            gh api -X POST "repos/$GH_REPO/issues/$pr/comments" -F body=@body.md >/dev/null
+            echo "created comment"
+          fi
